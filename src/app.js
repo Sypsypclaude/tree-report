@@ -182,8 +182,8 @@ function ensureMap() {
   map = L.map('map', { zoomControl: true, attributionControl: true });
   const attr = '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a>';
   layers = {
-    std: L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png', { maxZoom: 20, maxNativeZoom: 18, attribution: attr }),
-    photo: L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg', { maxZoom: 20, maxNativeZoom: 18, attribution: attr }),
+    std: L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png', { maxZoom: 19, maxNativeZoom: 18, tileSize: 512, zoomOffset: -1, attribution: attr }),
+    photo: L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg', { maxZoom: 19, maxNativeZoom: 18, tileSize: 512, zoomOffset: -1, attribution: attr }),
   };
   layers.std.addTo(map);
   map.on('click', e => { if (current && current.lat == null) setManual(e.latlng); });
@@ -202,7 +202,7 @@ function placeOnMap(r) {
   if (circle) { map.removeLayer(circle); circle = null; }
   if (r.lat == null) {
     const f = geo.latest();
-    if (f) map.setView([f.lat, f.lon], 16); else map.setView([36.2, 138.2], 5);
+    if (f) map.setView([f.lat, f.lon], 14); else map.setView([36.2, 138.2], 5);
     $('mapHint').textContent = '地図をタップして木の場所を置いてください';
     return;
   }
@@ -214,7 +214,7 @@ function placeOnMap(r) {
   }
   marker = L.marker(ll, { draggable: true, icon: L.divIcon({ className: '', html: '<div class="pin"></div>', iconSize: [26, 26], iconAnchor: [13, 31] }) }).addTo(map);
   marker.on('dragend', () => setManual(marker.getLatLng()));
-  map.setView(ll, r.errorM && r.errorM > 200 ? 14 : 16);
+  map.setView(ll, r.errorM && r.errorM > 200 ? 12 : 13);
   $('mapHint').textContent = 'ピンを動かすと位置を手で直せます';
 }
 

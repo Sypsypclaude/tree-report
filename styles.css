@@ -114,7 +114,7 @@ details.more:not([open]) { gap: 0; }
 .warn-box.bad { background: var(--bad-bg); color: var(--bad); }
 .warn-box .btn { color: var(--fg); }
 .map-wrap { position: relative; }
-.map { height: 280px; overflow: hidden; background: var(--bg); z-index: 0; }
+.map { height: 320px; overflow: hidden; background: var(--bg); z-index: 0; }
 .map-tools { position: absolute; top: 10px; right: 10px; z-index: 500; }
 .map-btn { min-height: 36px; padding: 0 12px; border: 1px solid #ccc; background: #fff; color: #111; font-size: 13px; letter-spacing: .06em; cursor: pointer; }
 .hint { margin: 0; color: var(--muted); font-size: 12px; text-align: center; letter-spacing: .04em; }
