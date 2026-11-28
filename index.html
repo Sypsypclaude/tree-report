@@ -21,6 +21,8 @@
   <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s-6.5-6.1-6.5-11A6.5 6.5 0 0 1 18.5 10c0 4.9-6.5 11-6.5 11z" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="12" cy="10" r="2.3" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
   <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 6.5h18M3 12h18M3 17.5h18" stroke="currentColor" stroke-width="1.5"/></symbol>
   <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 4l-8 8 8 8" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
+  <symbol id="i-photos" viewBox="0 0 24 24"><path d="M3.5 3.5h7v7h-7zM13.5 3.5h7v7h-7zM3.5 13.5h7v7h-7zM13.5 13.5h7v7h-7z" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
+  <symbol id="i-cards" viewBox="0 0 24 24"><path d="M3.5 3.5h7v10h-7zM13.5 3.5h7v10h-7zM4 17h6M14 17h6M4 20h6M14 20h6" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
   <symbol id="i-tree" viewBox="0 0 24 24"><path d="M12 2.5l-5 7h2.6L6 15h4.5v6.5h3V15H18l-3.6-5.5H17z" fill="currentColor"/></symbol>
 </svg>
 
@@ -32,6 +34,11 @@
         <span class="head-ic"><svg><use href="#i-pin"/></svg><i id="gpsDot" class="dot unknown"></i></span>
         <span id="gps" class="head-lbl">確認中</span>
       </div>
+      <span class="head-sep" aria-hidden="true"></span>
+      <button id="viewBtn" class="head-act">
+        <span class="head-ic"><svg><use id="viewUse" href="#i-photos"/></svg></span>
+        <span id="viewLbl" class="head-lbl">写真だけ</span>
+      </button>
       <span class="head-sep" aria-hidden="true"></span>
       <button id="menuBtn" class="head-act" aria-label="メニュー">
         <span class="head-ic"><svg><use href="#i-menu"/></svg></span>
@@ -76,12 +83,19 @@
     <div id="dWarn" class="warn-box" hidden></div>
     <div class="panel">
       <p class="panel-title">撮影した場所</p>
-      <div class="map-wrap">
+      <div class="map-wrap" id="mapWrap">
         <div id="map" class="map"></div>
         <div class="map-tools"><button id="layerBtn" class="map-btn">航空写真</button></div>
       </div>
-      <p class="hint" id="mapHint">ピンを動かすと位置を手で直せます</p>
-      <a id="appleLink" class="btn outline small" target="_blank" rel="noopener">Apple マップで開く</a>
+      <a id="gmapLink" class="btn outline small" target="_blank" rel="noopener">Google マップで見る</a>
+      <form id="placeForm" class="place-form" role="search">
+        <label id="placeLbl" class="hint" for="placeQ">場所がちがうときは、店名や住所で入れ直せます</label>
+        <div class="place-row">
+          <input id="placeQ" class="place-q" type="search" enterkeyhint="search" autocomplete="off" placeholder="例：ルミネ新宿">
+          <button class="btn primary small place-go" type="submit">探す</button>
+        </div>
+      </form>
+      <div id="placeResults" class="results" hidden></div>
     </div>
     <div class="panel">
       <label class="panel-title" for="memo">メモ</label>

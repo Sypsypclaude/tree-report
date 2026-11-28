@@ -5,6 +5,7 @@ import { putRecord, getRecord, deleteRecord, listRecords, askPersist, newId } fr
 import { makeImages } from './image.js';
 import { exportFile, importFile } from './backup.js';
 import { lookupPlace, rough } from './place.js';
+import { searchPlaces } from './search.js';
 
 const $ = id => document.getElementById(id);
 const geo = new GeoSampler();
@@ -27,22 +28,25 @@ export function fmtGap(min) {
   return `約${Math.round(min / 1440)}日`;
 }
 const fmtCoord = r => r.lat == null ? '位置なし' : `${r.lat.toFixed(6)}, ${r.lon.toFixed(6)}`;
-const SRC = { photo: '写真の位置', device: '現在地（撮影時に測定）', manual: '手で指定', none: 'なし' };
+const SRC = { photo: '写真の位置', device: '現在地（撮影時に測定）', manual: '手で指定', search: '店名・住所から指定', none: 'なし' };
 const ACC = { good: '位置の精度 高', warn: '位置の精度 中', bad: '位置の精度 低' };
 function errChip(r) {
   if (r.source === 'none') return { cls: 'bad', text: '場所なし' };
   if (r.source === 'manual') return { cls: 'good', text: '手で指定した場所' };
+  if (r.source === 'search') return { cls: 'good', text: '入力した場所' };
   if (r.errorM == null) return { cls: 'unknown', text: '精度 不明' };
   const lv = accuracyLevel(r.errorM);
   return { cls: lv, text: ACC[lv] };
 }
 function dot(cls) { const i = document.createElement('i'); i.className = 'dot ' + cls; return i; }
 const fmtShort = ms => { if (!ms) return '—'; const d = new Date(ms); return `${d.getFullYear()}.${pad(d.getMonth() + 1)}.${pad(d.getDate())}`; };
-const placeText = r => r.source === 'none' || r.lat == null ? '場所なし' : (r.place?.short || rough(r.lat, r.lon));
+const placeText = r => r.source === 'none' || r.lat == null ? '場所なし'
+  : r.placeName ? [r.place?.city || r.place?.pref, r.placeName].filter(Boolean).join(' ') : (r.place?.short || rough(r.lat, r.lon));
 // タイル用：上に小さく市区町村、下に町名（日本の外は 緯度／経度 の2行）
 function placeLines(r) {
   if (r.source === 'none' || r.lat == null) return ['', '場所なし'];
   const p = r.place;
+  if (r.placeName) return [p ? (p.city || p.pref) : '', r.placeName];
   if (p && p.town) return [p.pref && p.city ? p.city : p.pref, p.town];
   if (p && p.city) return [p.pref, p.city];
   const [la, lo] = rough(r.lat, r.lon).split(' ');
@@ -93,6 +97,16 @@ function renderGps() {
 geo.onChange(renderGps);
 
 // ---------- 一覧 ----------
+let view = localStorage.getItem('tr-view') === 'photos' ? 'photos' : 'tiles';
+function applyView() {
+  $('list').className = view === 'photos' ? 'grid photos' : 'grid';
+  $('viewLbl').textContent = view === 'photos' ? 'カード' : '写真だけ';
+  $('viewUse').setAttribute('href', view === 'photos' ? '#i-cards' : '#i-photos');
+  $('viewBtn').setAttribute('aria-label', view === 'photos' ? 'カード表示にする' : '写真だけの表示にする');
+}
+$('viewBtn').addEventListener('click', () => { view = view === 'photos' ? 'tiles' : 'photos'; localStorage.setItem('tr-view', view); applyView(); });
+applyView();
+
 async function renderList(opt = {}) {
   const recs = await listRecords();
   urls.forEach(u => URL.revokeObjectURL(u)); urls = [];
@@ -164,7 +178,7 @@ async function importFiles(files, mode) {
     }
     await renderList();
     const one = ok === 1 ? await getRecord(lastId) : null;
-    if (one && one.source === 'none') toast('写真に場所が入っていませんでした。地図で場所を置いてください', 3500);
+    if (one && one.source === 'none') toast('写真に場所が入っていませんでした。店名や住所で場所を入れてください', 3500);
     else if (one && one.needsConfirm) toast(`撮影から${MAX_GAP_MIN}分以上たった現在地です。場所を確認してください`, 3500);
     else toast(`${ok}件 保存しました`);
     if (one && (one.source === 'none' || one.needsConfirm)) openDetail(one.id);
@@ -188,7 +202,6 @@ function ensureMap() {
     photo: L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg', { maxZoom: 19, maxNativeZoom: 18, tileSize: 512, zoomOffset: -1, attribution: attr }),
   };
   layers.std.addTo(map);
-  map.on('click', e => { if (current && current.lat == null) setManual(e.latlng); });
 }
 $('layerBtn').addEventListener('click', () => {
   if (!map) return;
@@ -205,27 +218,52 @@ function placeOnMap(r) {
   if (r.lat == null) {
     const f = geo.latest();
     if (f) map.setView([f.lat, f.lon], 14); else map.setView([36.2, 138.2], 5);
-    $('mapHint').textContent = '地図をタップして木の場所を置いてください';
     return;
   }
   const ll = [r.lat, r.lon];
-  if (r.errorM != null && r.source !== 'manual') {
+  if (r.errorM != null && r.source !== 'manual' && r.source !== 'search') {
     const lv = accuracyLevel(r.errorM);
     const col = getComputedStyle(document.documentElement).getPropertyValue(lv === 'bad' ? '--bad' : lv === 'warn' ? '--warn' : '--good').trim();
     circle = L.circle(ll, { radius: r.errorM, color: col, weight: 1, fillOpacity: 0.12 }).addTo(map);
   }
-  marker = L.marker(ll, { draggable: true, icon: L.divIcon({ className: '', html: '<div class="pin"></div>', iconSize: [26, 26], iconAnchor: [13, 31] }) }).addTo(map);
-  marker.on('dragend', () => setManual(marker.getLatLng()));
+  marker = L.marker(ll, { interactive: false, keyboard: false, icon: L.divIcon({ className: '', html: '<div class="pin"></div>', iconSize: [26, 26], iconAnchor: [13, 31] }) }).addTo(map);
   map.setView(ll, r.errorM && r.errorM > 200 ? 12 : 13);
-  $('mapHint').textContent = 'ピンを動かすと位置を手で直せます';
 }
 
-async function setManual(ll) {
+// ---------- 店名・住所で場所を入れる ----------
+let searchSeq = 0;
+const note = text => Object.assign(document.createElement('p'), { className: 'res-note', textContent: text });
+async function runSearch() {
   if (!current) return;
-  Object.assign(current, { lat: Math.round(ll.lat * 1e7) / 1e7, lon: Math.round(ll.lng * 1e7) / 1e7, source: 'manual', errorM: null, alt: null, level: 'unknown', needsConfirm: false, manualAt: Date.now() });
+  const q = $('placeQ').value.trim(); if (!q) { $('placeQ').focus(); return; }
+  const seq = ++searchSeq;
+  const box = $('placeResults'); box.hidden = false;
+  box.replaceChildren(note('探しています…'));
+  const f = geo.latest();
+  const near = current.lat != null ? { lat: current.lat, lon: current.lon } : f ? { lat: f.lat, lon: f.lon } : null;
+  let list = [];
+  try { list = await searchPlaces(q, near); } catch (e) { if (seq === searchSeq) box.replaceChildren(note(e.message || '検索できませんでした')); return; }
+  if (seq !== searchSeq) return;
+  if (!list.length) { box.replaceChildren(note('見つかりませんでした。「店名 区名」や住所でも試してください')); return; }
+  box.replaceChildren(...list.map(c => {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'res';
+    const n = document.createElement('span'); n.className = 'res-name'; n.textContent = c.name;
+    const a = document.createElement('span'); a.className = 'res-addr'; a.textContent = c.addr;
+    b.append(n, a);
+    b.addEventListener('click', () => setFromSearch(c, q));
+    return b;
+  }));
+}
+$('placeForm').addEventListener('submit', e => { e.preventDefault(); $('placeQ').blur(); runSearch(); });
+
+async function setFromSearch(c, q) {
+  if (!current) return;
+  Object.assign(current, { lat: Math.round(c.lat * 1e7) / 1e7, lon: Math.round(c.lon * 1e7) / 1e7, source: 'search', placeName: c.name, searchQuery: q,
+    errorM: null, alt: null, level: 'unknown', needsConfirm: false, manualAt: Date.now() });
   await putRecord(current);
+  $('placeResults').hidden = true; $('placeResults').replaceChildren(); $('placeQ').value = '';
   fillDetail(current); placeOnMap(current); renderList({ skipFill: true });
-  toast('場所を手で直しました');
+  toast(`「${c.name}」を場所にしました`);
   fillPlace(current).then(ch => ch && renderList({ skipFill: true }));
 }
 
@@ -238,9 +276,11 @@ function fillDetail(r) {
   $('dSrc').textContent = SRC[r.source] + (r.source === 'device' && r.gapMin != null ? `（撮影との差 ${fmtGap(r.gapMin)}）` : '');
   $('dDate').textContent = fmtDate(r.takenAt) + (r.dateSource === 'import' ? '（取り込んだ時刻）' : '');
   $('dAlt').textContent = r.alt == null ? '—' : `${r.alt}m`;
-  const a = $('appleLink');
-  if (r.lat == null) { a.removeAttribute('href'); a.setAttribute('aria-disabled', 'true'); a.style.opacity = .5; }
-  else { a.href = `https://maps.apple.com/?ll=${r.lat},${r.lon}&q=${encodeURIComponent('記録した木')}`; a.removeAttribute('aria-disabled'); a.style.opacity = ''; }
+  const a = $('gmapLink');
+  a.hidden = r.lat == null;
+  if (r.lat != null) a.href = `https://www.google.com/maps/search/?api=1&query=${r.lat}%2C${r.lon}`;
+  $('mapWrap').hidden = r.lat == null;
+  $('placeLbl').textContent = r.lat == null ? '店名・施設名・住所を入れてください' : '場所がちがうときは、店名や住所で入れ直せます';
   $('copyBtn').disabled = r.lat == null;
 
   const w = $('dWarn'); w.replaceChildren(); w.hidden = true;
@@ -253,9 +293,9 @@ function fillDetail(r) {
       w.append(b);
     }
   };
-  if (r.source === 'none') msg('bad', '写真に場所が入っていませんでした。地図をタップして木の場所を置いてください。');
-  else if (r.needsConfirm) msg('warn', `撮影から${fmtGap(r.gapMin)}たってから測った現在地です。撮った場所と違うなら、ピンを正しい場所へ動かしてください。`, true);
-  else if (r.source !== 'manual' && accuracyLevel(r.errorM) === 'bad') msg('bad', `位置のずれが大きめです（約${Math.round(r.errorM)}m）。ピンを動かして直すことをおすすめします。`);
+  if (r.source === 'none') msg('bad', '写真に場所が入っていませんでした。下の欄に店名や住所を入れてください。');
+  else if (r.needsConfirm) msg('warn', `撮影から${fmtGap(r.gapMin)}たってから測った現在地です。撮った場所と違うなら、下の欄に店名や住所を入れてください。`, true);
+  else if (r.source !== 'manual' && r.source !== 'search' && accuracyLevel(r.errorM) === 'bad') msg('bad', `位置のずれが大きめです（約${Math.round(r.errorM)}m）。店名や住所で入れ直すことをおすすめします。`);
   $('memo').value = r.memo || '';
   $('memoState').textContent = '';
 }
@@ -267,6 +307,7 @@ async function openDetail(id) {
   detailUrl = r.photo ? URL.createObjectURL(r.photo) : null;
   $('dPhoto').src = detailUrl || '';
   fillDetail(r);
+  searchSeq++; $('placeResults').hidden = true; $('placeResults').replaceChildren(); $('placeQ').value = '';
   $('detail').hidden = false; $('detail').scrollTop = 0;
   document.body.style.overflow = 'hidden';
   if (location.hash !== '#detail') history.pushState({ d: 1 }, '', '#detail');
