@@ -97,7 +97,7 @@ function renderGps() {
 geo.onChange(renderGps);
 
 // ---------- 一覧 ----------
-let view = localStorage.getItem('tr-view') === 'photos' ? 'photos' : 'tiles';
+let view = localStorage.getItem('tr-view') === 'tiles' ? 'tiles' : 'photos'; // 最初は写真だけ
 function applyView() {
   $('list').className = view === 'photos' ? 'grid photos' : 'grid';
   $('viewLbl').textContent = view === 'photos' ? 'カード' : '写真だけ';
