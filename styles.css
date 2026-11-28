@@ -168,3 +168,5 @@ details.more:not([open]) { gap: 0; }
   .head-sep { margin: 0 2px; height: 30px; }
   .head-lbl { font-size: 11px; letter-spacing: 0; }
 }
+.d-addr { margin: 6px 0 0; font-size: 13px; letter-spacing: .04em; }
+.d-addr:empty { display: none; }

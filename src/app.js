@@ -42,6 +42,15 @@ function dot(cls) { const i = document.createElement('i'); i.className = 'dot ' 
 const fmtShort = ms => { if (!ms) return '—'; const d = new Date(ms); return `${d.getFullYear()}.${pad(d.getMonth() + 1)}.${pad(d.getDate())}`; };
 const placeText = r => r.source === 'none' || r.lat == null ? '場所なし'
   : r.placeName ? [r.place?.city || r.place?.pref, r.placeName].filter(Boolean).join(' ') : (r.place?.short || rough(r.lat, r.lon));
+// 正確な住所：国土地理院（撮影地点の町丁目）＋ 店の番地（分かるとき）
+function fullAddress(r) {
+  if (r.lat == null) return '';
+  const p = r.place;
+  const base = p && (p.pref || p.city) ? p.pref + p.city + (p.town || '') : (r.searchAddr || '');
+  if (!base) return '';
+  const house = r.house && !base.endsWith(r.house) ? r.house : '';
+  return base + house;
+}
 // タイル用：上に小さく市区町村、下に町名（日本の外は 緯度／経度 の2行）
 function placeLines(r) {
   if (r.source === 'none' || r.lat == null) return ['', '場所なし'];
@@ -62,7 +71,7 @@ async function fillPlace(r) {
   const fresh = await getRecord(r.id); if (!fresh || placeKey(fresh) !== placeKey(r)) return false;
   fresh.place = { ...p, key: placeKey(fresh) };
   await putRecord(fresh);
-  if (current && current.id === fresh.id) { current.place = fresh.place; $('dPlace').textContent = placeText(current); }
+  if (current && current.id === fresh.id) { current.place = fresh.place; $('dPlace').textContent = current.placeName || placeText(current); $('dAddr').textContent = fullAddress(current); }
   return true;
 }
 let filling = false;
@@ -258,7 +267,8 @@ $('placeForm').addEventListener('submit', e => { e.preventDefault(); $('placeQ')
 
 async function setFromSearch(c, q) {
   if (!current) return;
-  Object.assign(current, { lat: Math.round(c.lat * 1e7) / 1e7, lon: Math.round(c.lon * 1e7) / 1e7, source: 'search', placeName: c.name, searchQuery: q,
+  Object.assign(current, { lat: Math.round(c.lat * 1e7) / 1e7, lon: Math.round(c.lon * 1e7) / 1e7, source: 'search',
+    placeName: c.kind === 'address' ? null : c.name, searchQuery: q, house: c.house || '', searchAddr: c.addr || '',
     errorM: null, alt: null, level: 'unknown', needsConfirm: false, manualAt: Date.now() });
   await putRecord(current);
   $('placeResults').hidden = true; $('placeResults').replaceChildren(); $('placeQ').value = '';
@@ -268,7 +278,8 @@ async function setFromSearch(c, q) {
 }
 
 function fillDetail(r) {
-  $('dPlace').textContent = placeText(r);
+  $('dPlace').textContent = r.placeName || placeText(r);
+  $('dAddr').textContent = fullAddress(r);
   $('dTitle').textContent = fmtDate(r.takenAt);
   $('dCoord').textContent = fmtCoord(r);
   const ec = errChip(r); $('dErr').replaceChildren(dot(ec.cls), document.createTextNode(ec.text));
