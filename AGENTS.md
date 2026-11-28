@@ -17,11 +17,12 @@
 | `docs/safety.md` | 人の承認が必要な操作・禁止事項 | 毎回 |
 | `docs/lessons.md` | うまくいった／失敗した記録 | 作業の前後 |
 | `evals/acceptance.md` | 合格条件と確かめ方 | 検品のとき |
-| `src/` | アプリ本体（作成予定） | 実装のとき |
+| `index.html` `styles.css` `src/` `sw.js` | アプリ本体 | 実装のとき |
+| `tests/` | 自動テスト（`npm test`）と検品用ページ harness.html | 検品のとき |
 
 ## 最重要ルール
 - タスクを消さない。完成条件（`evals/acceptance.md` と tasks.json の `task` 文）を人の承認なしに書き換えない。
 - `passes: true` にできるのは評価役だけ。`evidence` が空なら true にしない。
-- 1タスク終わるごとに `progress.md` を更新し、変更前のファイルを `backup/` に日付つきで残す。
+- 1タスク終わるごとに `progress.md` を更新し、git で commit する。
 - 公開・削除・外部送信などは `docs/safety.md` に従い、必ず人に聞く。
 - ユーザーへの返答は日本語で、短く（要点1〜3行）。

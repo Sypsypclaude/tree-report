@@ -100,9 +100,12 @@
   {
    "id": "T008",
    "task": "人の承認を得て非公開で公開し、ユーザーが実機で E8 を確認する",
-   "status": "todo",
+   "status": "in_progress",
    "passes": false,
-   "evidence": [],
+   "evidence": [
+    "https://sypsypclaude.github.io/tree-report/ 公開・200応答確認（2026-11-28）",
+    "E8（実機）はユーザー確認待ち"
+   ],
    "dependencies": [
     "T007"
    ]

@@ -7,6 +7,7 @@
 - 画面の確認は内蔵ブラウザで行い、スクリーンショットを証拠として `evidence/` に保存する。
 
 ## 公開URL
-（未公開）
+https://sypsypclaude.github.io/tree-report/ （リポジトリ Sypsypclaude/tree-report・公開。URLとリポジトリ名は変えない）
+更新手順：sw.js の VERSION を上げる → npm test → commit → push。
 
 試作（T001）: https://claude.ai/artifact/UB6meWL9rdyWuRMPvR1FoK
