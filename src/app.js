@@ -4,6 +4,7 @@ import { GeoSampler } from './geo.js';
 import { putRecord, getRecord, deleteRecord, listRecords, askPersist, newId } from './store.js';
 import { makeImages } from './image.js';
 import { exportFile, importFile } from './backup.js';
+import { lookupPlace, rough } from './place.js';
 
 const $ = id => document.getElementById(id);
 const geo = new GeoSampler();
@@ -27,14 +28,47 @@ export function fmtGap(min) {
 }
 const fmtCoord = r => r.lat == null ? '位置なし' : `${r.lat.toFixed(6)}, ${r.lon.toFixed(6)}`;
 const SRC = { photo: '写真の位置', device: '現在地（撮影時に測定）', manual: '手で指定', none: 'なし' };
+const ACC = { good: '位置の精度 高', warn: '位置の精度 中', bad: '位置の精度 低' };
 function errChip(r) {
-  if (r.source === 'none') return { cls: 'bad', text: '位置なし' };
-  if (r.source === 'manual') return { cls: 'unknown', text: '手で指定' };
-  if (r.errorM == null) return { cls: 'unknown', text: '誤差 記録なし' };
+  if (r.source === 'none') return { cls: 'bad', text: '場所なし' };
+  if (r.source === 'manual') return { cls: 'good', text: '手で指定した場所' };
+  if (r.errorM == null) return { cls: 'unknown', text: '精度 不明' };
   const lv = accuracyLevel(r.errorM);
-  return { cls: lv, text: `誤差 ${Math.round(r.errorM)}m` };
+  return { cls: lv, text: ACC[lv] };
 }
-function chip(cls, text) { const s = document.createElement('span'); s.className = 'chip ' + cls; s.textContent = text; return s; }
+function dot(cls) { const i = document.createElement('i'); i.className = 'dot ' + cls; return i; }
+const fmtShort = ms => { if (!ms) return '—'; const d = new Date(ms); return `${d.getFullYear()}.${pad(d.getMonth() + 1)}.${pad(d.getDate())}`; };
+const placeText = r => r.source === 'none' || r.lat == null ? '場所なし' : (r.place?.short || rough(r.lat, r.lon));
+// タイル用：上に小さく市区町村、下に町名（日本の外は 緯度／経度 の2行）
+function placeLines(r) {
+  if (r.source === 'none' || r.lat == null) return ['', '場所なし'];
+  const p = r.place;
+  if (p && p.town) return [p.pref && p.city ? p.city : p.pref, p.town];
+  if (p && p.city) return [p.pref, p.city];
+  const [la, lo] = rough(r.lat, r.lon).split(' ');
+  return [lo, la];
+}
+
+// 地名を調べて記録に入れる（座標が変わったら調べ直す）
+const placeKey = r => r.lat == null ? null : `${r.lat.toFixed(4)},${r.lon.toFixed(4)}`;
+const needsPlace = r => r.lat != null && (!r.place || r.place.key !== placeKey(r));
+async function fillPlace(r) {
+  if (!needsPlace(r)) return false;
+  const p = await lookupPlace(r.lat, r.lon); if (!p) return false;
+  const fresh = await getRecord(r.id); if (!fresh || placeKey(fresh) !== placeKey(r)) return false;
+  fresh.place = { ...p, key: placeKey(fresh) };
+  await putRecord(fresh);
+  if (current && current.id === fresh.id) { current.place = fresh.place; $('dPlace').textContent = placeText(current); }
+  return true;
+}
+let filling = false;
+async function fillMissingPlaces(recs) {
+  if (filling || !navigator.onLine) return; filling = true;
+  let changed = false;
+  try { for (const r of recs) if (needsPlace(r) && await fillPlace(r)) changed = true; } finally { filling = false; }
+  if (changed) renderList({ skipFill: true });
+}
+addEventListener('online', () => renderList());
 
 let toastTimer = null;
 function toast(text, ms = 2200) {
@@ -46,40 +80,45 @@ function toast(text, ms = 2200) {
 // ---------- 現在地の表示 ----------
 function renderGps() {
   const el = $('gps');
-  if (!geo.supported) { el.className = 'chip bad'; el.textContent = '現在地：この端末では使えません'; return; }
-  if (geo.error?.code === 1) { el.className = 'chip bad'; el.textContent = '現在地：許可されていません'; return; }
+  const d = $('gpsDot'), box = $('gpsBox');
+  const set = (cls, text, label) => { d.className = 'dot ' + cls; el.textContent = text; box.setAttribute('aria-label', label); };
+  if (!geo.supported) return set('bad', '使えません', '現在地はこの端末では使えません');
+  if (geo.error?.code === 1) return set('bad', '許可なし', '現在地が許可されていません');
   const f = geo.latest();
-  if (!f) { el.className = 'chip unknown'; el.textContent = '現在地：測定中…'; return; }
+  if (!f) return set('unknown', '測定中', '現在地を測定中');
   const lv = accuracyLevel(f.acc);
-  el.className = 'chip ' + lv;
-  el.textContent = `現在地 誤差 ${Math.round(f.acc)}m`;
+  const w = { good: '高', warn: '中', bad: '低' }[lv];
+  set(lv, `精度 ${w}`, `現在地の精度 ${w}（誤差 約${Math.round(f.acc)}m）`);
 }
 geo.onChange(renderGps);
 
 // ---------- 一覧 ----------
-async function renderList() {
+async function renderList(opt = {}) {
   const recs = await listRecords();
   urls.forEach(u => URL.revokeObjectURL(u)); urls = [];
   const list = $('list'); list.replaceChildren();
   $('empty').hidden = recs.length > 0;
-  $('count').textContent = recs.length ? `${recs.length}件` : '';
+  $('count').textContent = recs.length ? `${recs.length} 本の記録` : '';
   for (const r of recs) {
     const b = document.createElement('button');
-    b.className = 'item'; b.type = 'button'; b.dataset.id = r.id;
+    b.className = 'tile'; b.type = 'button'; b.dataset.id = r.id;
+    const t = document.createElement('div'); t.className = 'tile-title';
+    const [sub, main] = placeLines(r);
+    const ts = document.createElement('span'); ts.className = 'tile-sub'; ts.textContent = sub || ' ';
+    const tm = document.createElement('span'); tm.className = 'tile-main'; tm.textContent = main;
+    t.append(ts, tm);
     const img = document.createElement('img'); img.className = 'thumb'; img.alt = ''; img.loading = 'lazy';
     if (r.thumb) { const u = URL.createObjectURL(r.thumb); urls.push(u); img.src = u; }
-    const body = document.createElement('div'); body.className = 'item-body';
-    const d = document.createElement('div'); d.className = 'item-date'; d.textContent = fmtDate(r.takenAt);
-    const c = document.createElement('div'); c.className = 'item-coord'; c.textContent = fmtCoord(r);
-    const chips = document.createElement('div'); chips.className = 'item-chips';
-    const ec = errChip(r); chips.append(chip(ec.cls, ec.text));
-    if (r.needsConfirm && r.source !== 'none') chips.append(chip('warn', '場所を確認'));
-    body.append(d, c, chips);
-    if (r.memo) { const m = document.createElement('div'); m.className = 'item-memo'; m.textContent = r.memo; body.append(m); }
-    b.append(img, body);
+    const meta = document.createElement('div'); meta.className = 'tile-meta';
+    const ec = errChip(r); meta.append(dot(ec.cls), document.createTextNode(fmtShort(r.takenAt)));
+    b.append(t, img, meta);
+    if (r.source === 'none') { const f = document.createElement('div'); f.className = 'tile-flag bad'; f.textContent = '場所を置いてください'; b.append(f); }
+    else if (r.needsConfirm) { const f = document.createElement('div'); f.className = 'tile-flag'; f.textContent = '場所を確認してください'; b.append(f); }
+    b.setAttribute('aria-label', `${placeText(r)}、${fmtDate(r.takenAt)}、${ec.text}`);
     b.addEventListener('click', () => openDetail(r.id));
     list.append(b);
   }
+  if (!opt.skipFill) fillMissingPlaces(recs);
 }
 
 // ---------- 取り込み ----------
@@ -121,6 +160,7 @@ async function importFiles(files, mode) {
       const rec = { id: newId(), createdAt: Date.now(), memo: '', importMode: mode, cameraModel: exif.model || null, ...loc, ...imgs };
       await putRecord(rec);
       ok++; lastId = rec.id;
+      fillPlace(rec).then(ch => ch && renderList({ skipFill: true }));
     }
     await renderList();
     const one = ok === 1 ? await getRecord(lastId) : null;
@@ -142,7 +182,7 @@ function ensureMap() {
   map = L.map('map', { zoomControl: true, attributionControl: true });
   const attr = '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a>';
   layers = {
-    std: L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png', { maxZoom: 20, maxNativeZoom: 18, attribution: attr }),
+    std: L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png', { maxZoom: 20, maxNativeZoom: 18, attribution: attr }),
     photo: L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg', { maxZoom: 20, maxNativeZoom: 18, attribution: attr }),
   };
   layers.std.addTo(map);
@@ -174,7 +214,7 @@ function placeOnMap(r) {
   }
   marker = L.marker(ll, { draggable: true, icon: L.divIcon({ className: '', html: '<div class="pin"></div>', iconSize: [26, 26], iconAnchor: [13, 31] }) }).addTo(map);
   marker.on('dragend', () => setManual(marker.getLatLng()));
-  map.setView(ll, r.errorM && r.errorM > 200 ? 15 : 17);
+  map.setView(ll, r.errorM && r.errorM > 200 ? 14 : 16);
   $('mapHint').textContent = 'ピンを動かすと位置を手で直せます';
 }
 
@@ -182,14 +222,17 @@ async function setManual(ll) {
   if (!current) return;
   Object.assign(current, { lat: Math.round(ll.lat * 1e7) / 1e7, lon: Math.round(ll.lng * 1e7) / 1e7, source: 'manual', errorM: null, alt: null, level: 'unknown', needsConfirm: false, manualAt: Date.now() });
   await putRecord(current);
-  fillDetail(current); placeOnMap(current); renderList();
+  fillDetail(current); placeOnMap(current); renderList({ skipFill: true });
   toast('場所を手で直しました');
+  fillPlace(current).then(ch => ch && renderList({ skipFill: true }));
 }
 
 function fillDetail(r) {
+  $('dPlace').textContent = placeText(r);
   $('dTitle').textContent = fmtDate(r.takenAt);
   $('dCoord').textContent = fmtCoord(r);
-  const ec = errChip(r); $('dErr').replaceChildren(chip(ec.cls, ec.text));
+  const ec = errChip(r); $('dErr').replaceChildren(dot(ec.cls), document.createTextNode(ec.text));
+  $('dErrM').textContent = r.errorM == null ? '—' : `約${Math.round(r.errorM)}m`;
   $('dSrc').textContent = SRC[r.source] + (r.source === 'device' && r.gapMin != null ? `（撮影との差 ${fmtGap(r.gapMin)}）` : '');
   $('dDate').textContent = fmtDate(r.takenAt) + (r.dateSource === 'import' ? '（取り込んだ時刻）' : '');
   $('dAlt').textContent = r.alt == null ? '—' : `${r.alt}m`;
@@ -210,8 +253,7 @@ function fillDetail(r) {
   };
   if (r.source === 'none') msg('bad', '写真に場所が入っていませんでした。地図をタップして木の場所を置いてください。');
   else if (r.needsConfirm) msg('warn', `撮影から${fmtGap(r.gapMin)}たってから測った現在地です。撮った場所と違うなら、ピンを正しい場所へ動かしてください。`, true);
-  else if (r.source !== 'manual' && accuracyLevel(r.errorM) === 'bad') msg('bad', `誤差が ${Math.round(r.errorM)}m と大きいです。ピンを動かして直すことをおすすめします。`);
-  else if (r.source !== 'manual' && accuracyLevel(r.errorM) === 'warn') msg('warn', `誤差が ${Math.round(r.errorM)}m あります。必要ならピンを動かして直してください。`);
+  else if (r.source !== 'manual' && accuracyLevel(r.errorM) === 'bad') msg('bad', `位置のずれが大きめです（約${Math.round(r.errorM)}m）。ピンを動かして直すことをおすすめします。`);
   $('memo').value = r.memo || '';
   $('memoState').textContent = '';
 }
@@ -255,7 +297,7 @@ $('copyBtn').addEventListener('click', async () => {
 $('delBtn').addEventListener('click', () => {
   if (!current) return;
   $('dlgTitle').textContent = 'この記録を削除しますか？';
-  $('dlgText').textContent = `${fmtDate(current.takenAt)} の写真と場所・メモが消えます。元に戻せません。`;
+  $('dlgText').textContent = `${placeText(current)}（${fmtDate(current.takenAt)}）の写真と場所・メモが消えます。元に戻せません。`;
   $('dialog').hidden = false; $('dlgNo').focus();
 });
 $('dlgNo').addEventListener('click', () => { $('dialog').hidden = true; });
