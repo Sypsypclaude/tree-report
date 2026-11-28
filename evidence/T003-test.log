@@ -1,0 +1,16 @@
+✔ tokyo-tower_le.jpg (2.4258ms)
+✔ tokyo-tower_be.jpg (0.8554ms)
+✔ sydney_south.jpg (0.7937ms)
+✔ newyork_west.jpg (0.78ms)
+✔ deadsea_below.jpg (0.9121ms)
+✔ no-gps.jpg (0.843ms)
+✔ no-exif.jpg (0.8442ms)
+✔ 壊れたデータでも落ちない (0.7107ms)
+ℹ tests 8
+ℹ suites 0
+ℹ pass 8
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 143.0545

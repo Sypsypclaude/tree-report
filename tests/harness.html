@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ツリー報告 検品用</title>
+<link rel="stylesheet" href="../vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="../styles.css">
+<script>
+// 検品専用：現在地をテストから自由に与えられるようにする（本番の index.html には入れない）
+(() => {
+  const watchers = new Map(); let n = 0; let last = null;
+  const mock = {
+    watchPosition(ok) { const id = ++n; watchers.set(id, ok); if (last) setTimeout(() => ok(last), 0); return id; },
+    clearWatch(id) { watchers.delete(id); },
+    getCurrentPosition(ok) { if (last) ok(last); },
+  };
+  Object.defineProperty(navigator, 'geolocation', { value: mock, configurable: true });
+  window.__fix = (lat, lon, acc, at = Date.now()) => {
+    last = { coords: { latitude: lat, longitude: lon, accuracy: acc, altitude: null }, timestamp: at };
+    watchers.forEach(fn => fn(last));
+  };
+  window.__addFile = async (inputId, url, name) => {
+    const b = await (await fetch(url)).blob();
+    const dt = new DataTransfer(); dt.items.add(new File([b], name, { type: 'image/jpeg', lastModified: Date.now() }));
+    const el = document.getElementById(inputId); el.files = dt.files; el.dispatchEvent(new Event('change'));
+  };
+})();
+</script>
+</head>
+<body>
+<script type="module">
+const html = await (await fetch('../index.html')).text();
+const doc = new DOMParser().parseFromString(html, 'text/html');
+doc.querySelectorAll('script').forEach(s => s.remove());
+doc.body.querySelectorAll('[href^="icons"],[src^="icons"]').forEach(() => {});
+document.body.innerHTML = doc.body.innerHTML;
+await new Promise(r => { const s = document.createElement('script'); s.src = '../vendor/leaflet/leaflet.js'; s.onload = r; document.head.append(s); });
+await import('../src/app.js');
+</script>
+</body>
+</html>

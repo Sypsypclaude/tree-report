@@ -1,0 +1,299 @@
+import { readExif } from './exif.js';
+import { decideLocation, accuracyLevel, MAX_GAP_MIN } from './locate.js';
+import { GeoSampler } from './geo.js';
+import { putRecord, getRecord, deleteRecord, listRecords, askPersist, newId } from './store.js';
+import { makeImages } from './image.js';
+import { exportFile, importFile } from './backup.js';
+
+const $ = id => document.getElementById(id);
+const geo = new GeoSampler();
+let urls = [];          // 一覧のサムネイルURL（作り直すときに解放）
+let current = null;     // 詳細で開いている記録
+let detailUrl = null;
+let map = null, marker = null, circle = null, layers = null, layerName = 'std';
+
+// ---------- 表示用 ----------
+const pad = n => String(n).padStart(2, '0');
+function fmtDate(ms) {
+  if (!ms) return '—';
+  const d = new Date(ms);
+  return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+export function fmtGap(min) {
+  if (min == null) return '';
+  if (min < 60) return `${Math.round(min)}分`;
+  if (min < 60 * 24) return `約${Math.round(min / 60)}時間`;
+  return `約${Math.round(min / 1440)}日`;
+}
+const fmtCoord = r => r.lat == null ? '位置なし' : `${r.lat.toFixed(6)}, ${r.lon.toFixed(6)}`;
+const SRC = { photo: '写真の位置', device: '現在地（撮影時に測定）', manual: '手で指定', none: 'なし' };
+function errChip(r) {
+  if (r.source === 'none') return { cls: 'bad', text: '位置なし' };
+  if (r.source === 'manual') return { cls: 'unknown', text: '手で指定' };
+  if (r.errorM == null) return { cls: 'unknown', text: '誤差 記録なし' };
+  const lv = accuracyLevel(r.errorM);
+  return { cls: lv, text: `誤差 ${Math.round(r.errorM)}m` };
+}
+function chip(cls, text) { const s = document.createElement('span'); s.className = 'chip ' + cls; s.textContent = text; return s; }
+
+let toastTimer = null;
+function toast(text, ms = 2200) {
+  const t = $('toast'); t.textContent = text; t.hidden = false;
+  clearTimeout(toastTimer);
+  if (ms) toastTimer = setTimeout(() => { t.hidden = true; }, ms);
+}
+
+// ---------- 現在地の表示 ----------
+function renderGps() {
+  const el = $('gps');
+  if (!geo.supported) { el.className = 'chip bad'; el.textContent = '現在地：この端末では使えません'; return; }
+  if (geo.error?.code === 1) { el.className = 'chip bad'; el.textContent = '現在地：許可されていません'; return; }
+  const f = geo.latest();
+  if (!f) { el.className = 'chip unknown'; el.textContent = '現在地：測定中…'; return; }
+  const lv = accuracyLevel(f.acc);
+  el.className = 'chip ' + lv;
+  el.textContent = `現在地 誤差 ${Math.round(f.acc)}m`;
+}
+geo.onChange(renderGps);
+
+// ---------- 一覧 ----------
+async function renderList() {
+  const recs = await listRecords();
+  urls.forEach(u => URL.revokeObjectURL(u)); urls = [];
+  const list = $('list'); list.replaceChildren();
+  $('empty').hidden = recs.length > 0;
+  $('count').textContent = recs.length ? `${recs.length}件` : '';
+  for (const r of recs) {
+    const b = document.createElement('button');
+    b.className = 'item'; b.type = 'button'; b.dataset.id = r.id;
+    const img = document.createElement('img'); img.className = 'thumb'; img.alt = ''; img.loading = 'lazy';
+    if (r.thumb) { const u = URL.createObjectURL(r.thumb); urls.push(u); img.src = u; }
+    const body = document.createElement('div'); body.className = 'item-body';
+    const d = document.createElement('div'); d.className = 'item-date'; d.textContent = fmtDate(r.takenAt);
+    const c = document.createElement('div'); c.className = 'item-coord'; c.textContent = fmtCoord(r);
+    const chips = document.createElement('div'); chips.className = 'item-chips';
+    const ec = errChip(r); chips.append(chip(ec.cls, ec.text));
+    if (r.needsConfirm && r.source !== 'none') chips.append(chip('warn', '場所を確認'));
+    body.append(d, c, chips);
+    if (r.memo) { const m = document.createElement('div'); m.className = 'item-memo'; m.textContent = r.memo; body.append(m); }
+    b.append(img, body);
+    b.addEventListener('click', () => openDetail(r.id));
+    list.append(b);
+  }
+}
+
+// ---------- 取り込み ----------
+let tapAt = 0;
+function pick(input) {
+  tapAt = Date.now();
+  geo.start();                 // カメラを開いている間も測り続ける
+  input.value = '';
+  input.click();
+}
+$('camBtn').addEventListener('click', () => pick($('camInput')));
+$('libBtn').addEventListener('click', () => pick($('libInput')));
+$('camInput').addEventListener('change', e => importFiles([...e.target.files], 'cam'));
+$('libInput').addEventListener('change', e => importFiles([...e.target.files], 'lib'));
+
+let busy = false;
+async function importFiles(files, mode) {
+  if (!files.length || busy) return;
+  busy = true; $('camBtn').disabled = $('libBtn').disabled = true;
+  let ok = 0, lastId = null;
+  try {
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      const head = files.length > 1 ? `${i + 1}/${files.length}枚目：` : '';
+      toast(head + '写真を読んでいます…', 0);
+      let exif = { exif: false, gps: null };
+      try { exif = readExif(await f.arrayBuffer()); } catch {}
+      let fix = null;
+      if (!exif.gps && geo.supported && geo.error?.code !== 1) {
+        const since = mode === 'cam' ? tapAt - 30000 : Date.now() - 30000;
+        fix = await geo.waitBest(since, 15000, (b, t) => {
+          const left = Math.max(0, Math.ceil((15000 - t) / 1000));
+          toast(head + (b ? `場所を測定中… 誤差 ${Math.round(b.acc)}m（あと${left}秒）` : `場所を測定中…（あと${left}秒）`), 0);
+        });
+      }
+      const loc = decideLocation({ exif, fix, fileTime: mode === 'cam' ? Date.now() : (f.lastModified || Date.now()) });
+      toast(head + '保存しています…', 0);
+      const imgs = await makeImages(f);
+      const rec = { id: newId(), createdAt: Date.now(), memo: '', importMode: mode, cameraModel: exif.model || null, ...loc, ...imgs };
+      await putRecord(rec);
+      ok++; lastId = rec.id;
+    }
+    await renderList();
+    const one = ok === 1 ? await getRecord(lastId) : null;
+    if (one && one.source === 'none') toast('写真に場所が入っていませんでした。地図で場所を置いてください', 3500);
+    else if (one && one.needsConfirm) toast(`撮影から${MAX_GAP_MIN}分以上たった現在地です。場所を確認してください`, 3500);
+    else toast(`${ok}件 保存しました`);
+    if (one && (one.source === 'none' || one.needsConfirm)) openDetail(one.id);
+  } catch (err) {
+    console.error(err);
+    toast('保存できませんでした：' + (err?.message || err), 4000);
+  } finally {
+    busy = false; $('camBtn').disabled = $('libBtn').disabled = false;
+  }
+}
+
+// ---------- 詳細 ----------
+function ensureMap() {
+  if (map || !window.L) return;
+  map = L.map('map', { zoomControl: true, attributionControl: true });
+  const attr = '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a>';
+  layers = {
+    std: L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png', { maxZoom: 20, maxNativeZoom: 18, attribution: attr }),
+    photo: L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg', { maxZoom: 20, maxNativeZoom: 18, attribution: attr }),
+  };
+  layers.std.addTo(map);
+  map.on('click', e => { if (current && current.lat == null) setManual(e.latlng); });
+}
+$('layerBtn').addEventListener('click', () => {
+  if (!map) return;
+  map.removeLayer(layers[layerName]);
+  layerName = layerName === 'std' ? 'photo' : 'std';
+  layers[layerName].addTo(map);
+  $('layerBtn').textContent = layerName === 'std' ? '航空写真' : '地図';
+});
+
+function placeOnMap(r) {
+  ensureMap(); if (!map) return;
+  if (marker) { map.removeLayer(marker); marker = null; }
+  if (circle) { map.removeLayer(circle); circle = null; }
+  if (r.lat == null) {
+    const f = geo.latest();
+    if (f) map.setView([f.lat, f.lon], 16); else map.setView([36.2, 138.2], 5);
+    $('mapHint').textContent = '地図をタップして木の場所を置いてください';
+    return;
+  }
+  const ll = [r.lat, r.lon];
+  if (r.errorM != null && r.source !== 'manual') {
+    const lv = accuracyLevel(r.errorM);
+    const col = getComputedStyle(document.documentElement).getPropertyValue(lv === 'bad' ? '--bad' : lv === 'warn' ? '--warn' : '--good').trim();
+    circle = L.circle(ll, { radius: r.errorM, color: col, weight: 1, fillOpacity: 0.12 }).addTo(map);
+  }
+  marker = L.marker(ll, { draggable: true, icon: L.divIcon({ className: '', html: '<div class="pin"></div>', iconSize: [26, 26], iconAnchor: [13, 31] }) }).addTo(map);
+  marker.on('dragend', () => setManual(marker.getLatLng()));
+  map.setView(ll, r.errorM && r.errorM > 200 ? 15 : 17);
+  $('mapHint').textContent = 'ピンを動かすと位置を手で直せます';
+}
+
+async function setManual(ll) {
+  if (!current) return;
+  Object.assign(current, { lat: Math.round(ll.lat * 1e7) / 1e7, lon: Math.round(ll.lng * 1e7) / 1e7, source: 'manual', errorM: null, alt: null, level: 'unknown', needsConfirm: false, manualAt: Date.now() });
+  await putRecord(current);
+  fillDetail(current); placeOnMap(current); renderList();
+  toast('場所を手で直しました');
+}
+
+function fillDetail(r) {
+  $('dTitle').textContent = fmtDate(r.takenAt);
+  $('dCoord').textContent = fmtCoord(r);
+  const ec = errChip(r); $('dErr').replaceChildren(chip(ec.cls, ec.text));
+  $('dSrc').textContent = SRC[r.source] + (r.source === 'device' && r.gapMin != null ? `（撮影との差 ${fmtGap(r.gapMin)}）` : '');
+  $('dDate').textContent = fmtDate(r.takenAt) + (r.dateSource === 'import' ? '（取り込んだ時刻）' : '');
+  $('dAlt').textContent = r.alt == null ? '—' : `${r.alt}m`;
+  const a = $('appleLink');
+  if (r.lat == null) { a.removeAttribute('href'); a.setAttribute('aria-disabled', 'true'); a.style.opacity = .5; }
+  else { a.href = `https://maps.apple.com/?ll=${r.lat},${r.lon}&q=${encodeURIComponent('記録した木')}`; a.removeAttribute('aria-disabled'); a.style.opacity = ''; }
+  $('copyBtn').disabled = r.lat == null;
+
+  const w = $('dWarn'); w.replaceChildren(); w.hidden = true;
+  const msg = (cls, text, withOk) => {
+    w.className = 'warn-box ' + cls; w.hidden = false;
+    const p = document.createElement('div'); p.textContent = text; w.append(p);
+    if (withOk) {
+      const b = document.createElement('button'); b.className = 'btn secondary small'; b.textContent = 'この場所で正しい';
+      b.addEventListener('click', async () => { current.needsConfirm = false; await putRecord(current); fillDetail(current); renderList(); toast('確認しました'); });
+      w.append(b);
+    }
+  };
+  if (r.source === 'none') msg('bad', '写真に場所が入っていませんでした。地図をタップして木の場所を置いてください。');
+  else if (r.needsConfirm) msg('warn', `撮影から${fmtGap(r.gapMin)}たってから測った現在地です。撮った場所と違うなら、ピンを正しい場所へ動かしてください。`, true);
+  else if (r.source !== 'manual' && accuracyLevel(r.errorM) === 'bad') msg('bad', `誤差が ${Math.round(r.errorM)}m と大きいです。ピンを動かして直すことをおすすめします。`);
+  else if (r.source !== 'manual' && accuracyLevel(r.errorM) === 'warn') msg('warn', `誤差が ${Math.round(r.errorM)}m あります。必要ならピンを動かして直してください。`);
+  $('memo').value = r.memo || '';
+  $('memoState').textContent = '';
+}
+
+async function openDetail(id) {
+  const r = await getRecord(id); if (!r) return;
+  current = r;
+  if (detailUrl) URL.revokeObjectURL(detailUrl);
+  detailUrl = r.photo ? URL.createObjectURL(r.photo) : null;
+  $('dPhoto').src = detailUrl || '';
+  fillDetail(r);
+  $('detail').hidden = false; $('detail').scrollTop = 0;
+  document.body.style.overflow = 'hidden';
+  if (location.hash !== '#detail') history.pushState({ d: 1 }, '', '#detail');
+  requestAnimationFrame(() => { ensureMap(); map?.invalidateSize(); placeOnMap(r); });
+}
+function closeDetail() {
+  $('detail').hidden = true; document.body.style.overflow = ''; current = null;
+}
+$('backBtn').addEventListener('click', () => { if (location.hash === '#detail') history.back(); else closeDetail(); });
+window.addEventListener('popstate', () => { if (!$('detail').hidden) closeDetail(); });
+
+let memoTimer = null;
+$('memo').addEventListener('input', () => {
+  if (!current) return;
+  $('memoState').textContent = '入力中…';
+  clearTimeout(memoTimer);
+  memoTimer = setTimeout(async () => {
+    current.memo = $('memo').value; await putRecord(current);
+    $('memoState').textContent = '保存しました'; renderList();
+  }, 500);
+});
+
+$('copyBtn').addEventListener('click', async () => {
+  if (!current || current.lat == null) return;
+  const s = `${current.lat}, ${current.lon}`;
+  try { await navigator.clipboard.writeText(s); toast('コピーしました'); } catch { toast(s, 5000); }
+});
+
+// 削除（R7）
+$('delBtn').addEventListener('click', () => {
+  if (!current) return;
+  $('dlgTitle').textContent = 'この記録を削除しますか？';
+  $('dlgText').textContent = `${fmtDate(current.takenAt)} の写真と場所・メモが消えます。元に戻せません。`;
+  $('dialog').hidden = false; $('dlgNo').focus();
+});
+$('dlgNo').addEventListener('click', () => { $('dialog').hidden = true; });
+$('dlgYes').addEventListener('click', async () => {
+  $('dialog').hidden = true;
+  if (!current) return;
+  await deleteRecord(current.id);
+  if (location.hash === '#detail') history.back(); else closeDetail();
+  await renderList(); toast('削除しました');
+});
+
+// メニュー・バックアップ（R9）
+$('menuBtn').addEventListener('click', () => { $('menu').hidden = false; });
+$('menuClose').addEventListener('click', () => { $('menu').hidden = true; });
+$('exportBtn').addEventListener('click', async () => {
+  try {
+    const { file, count } = await exportFile();
+    if (!count) { toast('書き出す記録がありません'); return; }
+    if (navigator.canShare?.({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: 'ツリー報告 バックアップ' }); } catch (e) { if (e?.name !== 'AbortError') throw e; return; }
+    } else {
+      const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    }
+    toast(`${count}件を書き出しました`);
+  } catch (err) { toast('書き出せませんでした：' + (err?.message || err), 4000); }
+});
+$('importBtn').addEventListener('click', () => { $('importInput').value = ''; $('importInput').click(); });
+$('importInput').addEventListener('change', async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try { const { added, skipped } = await importFile(f); await renderList(); $('menu').hidden = true; toast(`${added}件 読み込みました` + (skipped ? `（${skipped}件は登録済み）` : '')); }
+  catch (err) { toast('読み込めませんでした：' + (err?.message || err), 4000); }
+});
+
+// ---------- 起動 ----------
+renderGps();
+geo.start();
+askPersist();
+renderList().catch(err => { console.error(err); toast('記録を読み込めませんでした', 4000); });
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if (location.hash === '#detail') history.replaceState(null, '', location.pathname);

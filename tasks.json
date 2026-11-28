@@ -1,0 +1,111 @@
+{
+ "rules": [
+  "タスクを削除しない。不要なら progress.md に理由を書いて人に提案する",
+  "task の文と evals/acceptance.md は人の承認なしに変えない",
+  "passes を true にできるのは評価役だけ。evidence が空なら true にしない",
+  "新しいタスクは番号の続きで追加してよい。追加したら progress.md に書く"
+ ],
+ "tasks": [
+  {
+   "id": "T001",
+   "task": "iPhoneのアーティファクト内で①写真EXIFの位置が読めるか②現在地(Geolocation)が取れるか③地図タイルが表示できるかを、小さな試作ページで確かめ、配布方法を決める",
+   "status": "done",
+   "passes": false,
+   "evidence": [
+    "evidence/T001-iphone-result.json",
+    "結論: アーティファクト内ではアルバム写真の位置が消える・現在地不可・地図不可"
+   ],
+   "dependencies": []
+  },
+  {
+   "id": "T002",
+   "task": "T001の結果に合わせて docs/requirements.md の配布方法と地図表示を確定し、人の承認を得る",
+   "status": "done",
+   "passes": false,
+   "evidence": [
+    "docs/requirements.md「配布方法」節",
+    "2026-11-28 ユーザーがチャットで「OK」と承認（白ベース指定も反映: docs/voice.md）"
+   ],
+   "dependencies": [
+    "T001"
+   ]
+  },
+  {
+   "id": "T003",
+   "task": "位置の分かっている見本写真を evals/samples/ に用意し、EXIF読み取りの自動テストを作る",
+   "status": "done",
+   "passes": true,
+   "evidence": [
+    "evals/samples/（見本7枚＋expected.json）",
+    "evidence/T003-test.log（node --test 8件合格）",
+    "evidence/T003-pil-crosscheck.log（別ツールPILで全件一致）"
+   ],
+   "dependencies": [
+    "T002"
+   ]
+  },
+  {
+   "id": "T004",
+   "task": "撮影・アルバム選択と、EXIF→現在地→手動 の順で位置を付ける処理を作る（E1〜E4）",
+   "status": "done",
+   "passes": true,
+   "evidence": [
+    "src/locate.js・src/geo.js・src/app.js",
+    "evidence/T007-unit.log（16件合格）",
+    "evidence/T007-inspection.md E1〜E4"
+   ],
+   "dependencies": [
+    "T003"
+   ]
+  },
+  {
+   "id": "T005",
+   "task": "写真の縮小保存と記録の保存・読み込み・削除を作る（E5・E6）",
+   "status": "done",
+   "passes": true,
+   "evidence": [
+    "src/image.js・src/store.js・src/backup.js",
+    "evidence/T007-inspection.md E5・E6・バックアップ往復"
+   ],
+   "dependencies": [
+    "T004"
+   ]
+  },
+  {
+   "id": "T006",
+   "task": "一覧画面と詳細画面（地図・メモ編集）を作る（E7）",
+   "status": "done",
+   "passes": true,
+   "evidence": [
+    "index.html・styles.css",
+    "evidence/T007-E5-E7-list-after-reload.jpg",
+    "evidence/T007-E3-bad-350m.jpg"
+   ],
+   "dependencies": [
+    "T005"
+   ]
+  },
+  {
+   "id": "T007",
+   "task": "評価役が evals/acceptance.md の E1〜E7・E9 を証拠つきで検品する",
+   "status": "done",
+   "passes": true,
+   "evidence": [
+    "evidence/T007-inspection.md"
+   ],
+   "dependencies": [
+    "T006"
+   ]
+  },
+  {
+   "id": "T008",
+   "task": "人の承認を得て非公開で公開し、ユーザーが実機で E8 を確認する",
+   "status": "todo",
+   "passes": false,
+   "evidence": [],
+   "dependencies": [
+    "T007"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,60 @@
+{
+ "tokyo-tower_le.jpg": {
+  "date": "2026:11:21 15:38:45",
+  "offset": "+09:00",
+  "gps": {
+   "lat": 35.6585805,
+   "lon": 139.7454329,
+   "alt": 45.3,
+   "errorM": 4.7
+  }
+ },
+ "tokyo-tower_be.jpg": {
+  "date": "2026:11:21 15:38:45",
+  "offset": "+09:00",
+  "gps": {
+   "lat": 35.6585805,
+   "lon": 139.7454329,
+   "alt": 45.3,
+   "errorM": 4.7
+  }
+ },
+ "sydney_south.jpg": {
+  "date": "2025:01:02 08:00:00",
+  "offset": "+11:00",
+  "gps": {
+   "lat": -33.8567844,
+   "lon": 151.2152967,
+   "alt": 3,
+   "errorM": 12
+  }
+ },
+ "newyork_west.jpg": {
+  "date": "2025:06:30 12:34:56",
+  "offset": "-04:00",
+  "gps": {
+   "lat": 40.6892494,
+   "lon": -74.0445004,
+   "alt": null,
+   "errorM": null
+  }
+ },
+ "deadsea_below.jpg": {
+  "date": "2024:03:03 10:10:10",
+  "offset": null,
+  "gps": {
+   "lat": 31.559,
+   "lon": 35.4732,
+   "alt": -430.5,
+   "errorM": 65
+  }
+ },
+ "no-gps.jpg": {
+  "date": "2026:11:21 15:38:45",
+  "offset": "+09:00",
+  "gps": null
+ },
+ "no-exif.jpg": {
+  "exif": false
+ }
+}

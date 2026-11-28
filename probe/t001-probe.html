@@ -1,0 +1,150 @@
+<title>ツリー報告 位置テスト</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* 1カラムの点検シート：テスト3つを上から順に */
+:root{--bg:#f3f6f1;--card:#ffffff;--fg:#1c2a1f;--muted:#5d6b60;--accent:#2f6b3a;--ok:#2f7d3e;--warn:#a86b00;--ng:#b3261e;--line:#d6dfd3;
+--font:"Inter","Hiragino Sans","Noto Sans JP",system-ui,sans-serif;--mono:ui-monospace,Menlo,monospace}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#121a14;--card:#1b261e;--fg:#e4ede4;--muted:#9aab9d;--accent:#7fc48a;--ok:#7fd08d;--warn:#e0a83a;--ng:#ff8a80;--line:#2c3a2f;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#121a14;--card:#1b261e;--fg:#e4ede4;--muted:#9aab9d;--accent:#7fc48a;--ok:#7fd08d;--warn:#e0a83a;--ng:#ff8a80;--line:#2c3a2f;color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font-family:var(--font);font-size:15px;line-height:1.6;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:20px 40px}
+main{max-width:560px;margin:0 auto;display:grid;gap:16px}
+h1{font-size:22px;margin:0;text-wrap:balance}
+p{margin:0}
+.lead{color:var(--muted)}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;display:grid;gap:10px}
+h2{font-size:16px;margin:0}
+.btns{display:flex;gap:10px;flex-wrap:wrap}
+label.btn,button{min-height:48px;padding:0 18px;border-radius:10px;border:1px solid var(--accent);background:var(--accent);color:var(--bg);font:600 15px var(--font);display:inline-flex;align-items:center;cursor:pointer}
+button.sub,label.sub{background:transparent;color:var(--accent)}
+button:focus-visible,label.btn:focus-within{outline:3px solid var(--warn);outline-offset:2px}
+input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
+.res{font-family:var(--mono);font-size:13px;white-space:pre-wrap;word-break:break-all;background:var(--bg);border-radius:8px;padding:10px;min-height:2.5em;font-variant-numeric:tabular-nums}
+.ok{color:var(--ok)}.ng{color:var(--ng)}.warn{color:var(--warn)}
+#tile{width:128px;height:128px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+<main>
+  <h1>ツリー報告🌲 位置テスト</h1>
+  <p class="lead">iPhone で上から順に試してください。最後に「結果をコピー」を押して、チャットに貼り付けてください。</p>
+
+  <section>
+    <h2>① 写真に入っている位置</h2>
+    <p class="lead">外で撮った写真と、アルバムの写真の両方を試してください。</p>
+    <div class="btns">
+      <label class="btn">📷 撮る<input id="cam" type="file" accept="image/*" capture="environment"></label>
+      <label class="btn sub">🖼 アルバムから選ぶ<input id="lib" type="file" accept="image/*"></label>
+    </div>
+    <div id="r1" class="res">まだ試していません</div>
+  </section>
+
+  <section>
+    <h2>② 今いる場所（現在地）</h2>
+    <div class="btns"><button id="geo">現在地を取る</button></div>
+    <div id="r2" class="res">まだ試していません</div>
+  </section>
+
+  <section>
+    <h2>③ 地図の表示</h2>
+    <p class="lead">下に地図の小さな絵が出れば成功です。</p>
+    <img id="tile" alt="地図タイルのテスト">
+    <div id="r3" class="res">確認中…</div>
+  </section>
+
+  <section>
+    <h2>結果を送る</h2>
+    <div class="btns"><button id="copy">結果をコピー</button></div>
+    <textarea id="all" readonly rows="8" class="res" style="width:100%;border:0;resize:vertical" aria-label="テスト結果"></textarea>
+  </section>
+</main>
+<script>
+const log={ua:navigator.userAgent,photos:[],geo:null,tile:null};
+const $=id=>document.getElementById(id);
+function refresh(){$('all').value=JSON.stringify(log,null,1);}
+
+// --- EXIF（JPEG/HEIC共通：Exif\0\0 の後ろの TIFF を読む） ---
+function findTiff(u8){
+  for(let i=0;i<u8.length-10;i++){
+    if(u8[i]===0x45&&u8[i+1]===0x78&&u8[i+2]===0x69&&u8[i+3]===0x66&&u8[i+4]===0&&u8[i+5]===0){
+      const t=i+6;
+      if((u8[t]===0x49&&u8[t+1]===0x49)||(u8[t]===0x4D&&u8[t+1]===0x4D))return t;
+    }
+  }
+  return -1;
+}
+function readExif(buf){
+  const u8=new Uint8Array(buf),t=findTiff(u8);
+  if(t<0)return {exif:false};
+  const dv=new DataView(buf),le=u8[t]===0x49;
+  const u16=o=>dv.getUint16(t+o,le),u32=o=>dv.getUint32(t+o,le);
+  const rat=o=>{const d=u32(o+4);return d?u32(o)/d:0};
+  function ifd(off){
+    const n=u16(off),out={};
+    for(let k=0;k<n;k++){
+      const e=off+2+k*12,tag=u16(e),type=u16(e+2),cnt=u32(e+4),vo=e+8;
+      let val;
+      if(type===2){const p=cnt>4?u32(vo):vo;let s='';for(let j=0;j<cnt-1;j++)s+=String.fromCharCode(u8[t+p+j]);val=s;}
+      else if(type===5){const p=u32(vo);val=[];for(let j=0;j<cnt;j++)val.push(rat(p+j*8));}
+      else if(type===3)val=u16(vo);
+      else if(type===4)val=u32(vo);
+      else if(type===1)val=u8[t+vo];
+      out[tag]=val;
+    }
+    return out;
+  }
+  const i0=ifd(u32(4));const r={exif:true,make:i0[0x10F],model:i0[0x110]};
+  if(i0[0x8769]){const ex=ifd(i0[0x8769]);r.date=ex[0x9003]||null;}
+  if(i0[0x8825]){
+    const g=ifd(i0[0x8825]);
+    const dms=a=>a?a[0]+a[1]/60+a[2]/3600:null;
+    let lat=dms(g[2]),lon=dms(g[4]);
+    if(lat!=null&&g[1]==='S')lat=-lat;
+    if(lon!=null&&g[3]==='W')lon=-lon;
+    r.gps=lat!=null?{lat:+lat.toFixed(7),lon:+lon.toFixed(7),errorM:g[0x1F]?+g[0x1F][0].toFixed(1):null,alt:g[6]?+g[6][0].toFixed(1):null}:null;
+  }else r.gps=null;
+  return r;
+}
+async function onPhoto(e,src){
+  const f=e.target.files[0];if(!f)return;
+  $('r1').textContent='読み取り中…';
+  try{
+    const r=readExif(await f.arrayBuffer());
+    const item={src,type:f.type,sizeKB:Math.round(f.size/1024),...r};
+    log.photos.push(item);
+    let msg=`[${src==='cam'?'撮影':'アルバム'}] 形式 ${f.type||'不明'} / ${item.sizeKB}KB\n`;
+    if(!r.exif)msg+='✗ 撮影情報（EXIF）なし';
+    else if(!r.gps)msg+=`△ 撮影情報あり・位置なし（日時 ${r.date||'なし'}）`;
+    else msg+=`✓ 位置あり ${r.gps.lat}, ${r.gps.lon}\n  誤差 ${r.gps.errorM??'記録なし'} m / 日時 ${r.date||'なし'}`;
+    $('r1').textContent=msg;$('r1').className='res '+(r.gps?'ok':r.exif?'warn':'ng');
+  }catch(err){$('r1').textContent='読み取り失敗: '+err.message;log.photos.push({src,error:String(err)});}
+  e.target.value='';refresh();
+}
+$('cam').addEventListener('change',e=>onPhoto(e,'cam'));
+$('lib').addEventListener('change',e=>onPhoto(e,'lib'));
+
+// --- 現在地 ---
+$('geo').addEventListener('click',()=>{
+  const out=$('r2');
+  if(!('geolocation' in navigator)){out.textContent='✗ この画面では使えません';log.geo={ok:false,reason:'no api'};refresh();return;}
+  out.textContent='測定中…（最大15秒）';let best=null;const t0=Date.now();
+  const id=navigator.geolocation.watchPosition(p=>{
+    const c=p.coords;if(!best||c.accuracy<best.acc)best={lat:+c.latitude.toFixed(7),lon:+c.longitude.toFixed(7),acc:Math.round(c.accuracy)};
+    out.textContent=`測定中… 最良の誤差 ${best.acc} m`;
+    if(best.acc<=20)done();
+  },err=>{navigator.geolocation.clearWatch(id);out.textContent='✗ 取れません: '+err.message+` (code ${err.code})`;out.className='res ng';log.geo={ok:false,code:err.code,msg:err.message};refresh();},{enableHighAccuracy:true,maximumAge:0,timeout:15000});
+  const timer=setTimeout(done,15000);
+  function done(){clearTimeout(timer);navigator.geolocation.clearWatch(id);if(!best)return;out.textContent=`✓ ${best.lat}, ${best.lon}\n  誤差 ${best.acc} m（${((Date.now()-t0)/1000).toFixed(1)}秒）`;out.className='res ok';log.geo={ok:true,...best};refresh();}
+});
+
+// --- 地図タイル（国土地理院） ---
+const img=$('tile');
+img.onload=()=>{$('r3').textContent='✓ 表示できました';$('r3').className='res ok';log.tile=true;refresh();};
+img.onerror=()=>{$('r3').textContent='✗ 地図は表示できません';$('r3').className='res ng';log.tile=false;refresh();};
+img.src='https://cyberjapandata.gsi.go.jp/xyz/std/12/3638/1612.png';
+
+$('copy').addEventListener('click',async()=>{
+  refresh();
+  try{await navigator.clipboard.writeText($('all').value);$('copy').textContent='コピーしました';}
+  catch{$('all').select();$('copy').textContent='選択しました。長押しでコピー';}
+});
+refresh();
+</script>
