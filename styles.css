@@ -137,3 +137,4 @@ details.more:not([open]) { gap: 0; }
 .leaflet-bar, .leaflet-bar a, .leaflet-bar a:first-child, .leaflet-bar a:last-child { border-radius: 0 !important; }
 .leaflet-bar { border: 1px solid #ccc !important; box-shadow: none !important; }
 .leaflet-control-attribution { font-size: 10px; }
+.tiles-soft { filter: saturate(.55) brightness(1.03); }

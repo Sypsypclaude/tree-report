@@ -9,3 +9,4 @@
 | 2026-11-28 | 成功 | 検品用 tests/harness.html で現在地を模擬すると、位置まわりを画面で全部確かめられる | evals/acceptance.md の手順に使う |
 | 2026-11-28 | 失敗 | iPhone Safari で Blob を IndexedDB に入れると保存失敗（エラー null）。写真は ArrayBuffer にして保存する。エラー文は null にならないよう必ず日本語に変換 |
 | 2026-11-28 | 改善 | ユーザー指摘「細かすぎる」：緯度経度・誤差mを表から消し、地名と精度 高中低に。見た目は LUMINE 風タイルへ |
+| 2026-11-28 | 失敗 | CARTO の地図は今は API キー必須で表示されない。OpenStreetMap Japan の maptiler-basic-ja（キー不要・日本語）を採用 |

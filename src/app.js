@@ -182,7 +182,9 @@ function ensureMap() {
   map = L.map('map', { zoomControl: true, attributionControl: true });
   const attr = '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a>';
   layers = {
-    std: L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png', { maxZoom: 19, maxNativeZoom: 18, tileSize: 512, zoomOffset: -1, attribution: attr }),
+    // すっきりした日本語の地図（OpenStreetMap Japan の Basic）
+    std: L.tileLayer('https://tile.openstreetmap.jp/styles/maptiler-basic-ja/{z}/{x}/{y}{r}.png', { maxZoom: 19, maxNativeZoom: 18, className: 'tiles-soft',
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> &copy; <a href="https://openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a>' }),
     photo: L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg', { maxZoom: 19, maxNativeZoom: 18, tileSize: 512, zoomOffset: -1, attribution: attr }),
   };
   layers.std.addTo(map);
