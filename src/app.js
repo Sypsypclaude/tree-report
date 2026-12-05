@@ -6,6 +6,7 @@ import { makeImages } from './image.js';
 import { exportFile, importFile } from './backup.js';
 import { lookupPlace, rough } from './place.js';
 import { searchPlaces } from './search.js';
+import { lookupFacility } from './facility.js';
 
 const $ = id => document.getElementById(id);
 const geo = new GeoSampler();
@@ -41,7 +42,14 @@ function errChip(r) {
 function dot(cls) { const i = document.createElement('i'); i.className = 'dot ' + cls; return i; }
 const fmtShort = ms => { if (!ms) return '—'; const d = new Date(ms); return `${d.getFullYear()}.${pad(d.getMonth() + 1)}.${pad(d.getDate())}`; };
 const placeText = r => r.source === 'none' || r.lat == null ? '場所なし'
-  : r.placeName ? [r.place?.city || r.place?.pref, r.placeName].filter(Boolean).join(' ') : (r.place?.short || rough(r.lat, r.lon));
+  : r.placeName ? [r.place?.city || r.place?.pref, r.placeName].filter(Boolean).join(' ')
+  : facName(r) ? [r.place?.city || r.place?.pref, facName(r)].filter(Boolean).join(' ') : (r.place?.short || rough(r.lat, r.lon));
+// 自動で探した施設名（例：浅草寺／スターバックス付近）。手で選んだ店名があればそちらを優先
+function facName(r) {
+  const f = r.facility;
+  if (!f || !f.name || f.key !== facKey(r)) return '';
+  return f.near ? `${f.name}付近` : f.name;
+}
 // 正確な住所：国土地理院（撮影地点の町丁目）＋ 店の番地（分かるとき）
 function fullAddress(r) {
   if (r.lat == null) return '';
@@ -56,6 +64,7 @@ function placeLines(r) {
   if (r.source === 'none' || r.lat == null) return ['', '場所なし'];
   const p = r.place;
   if (r.placeName) return [p ? (p.city || p.pref) : '', r.placeName];
+  if (facName(r)) return [p ? [p.city || p.pref, p.town].filter(Boolean).join(' ') : '', facName(r)];
   if (p && p.town) return [p.pref && p.city ? p.city : p.pref, p.town];
   if (p && p.city) return [p.pref, p.city];
   const [la, lo] = rough(r.lat, r.lon).split(' ');
@@ -71,14 +80,29 @@ async function fillPlace(r) {
   const fresh = await getRecord(r.id); if (!fresh || placeKey(fresh) !== placeKey(r)) return false;
   fresh.place = { ...p, key: placeKey(fresh) };
   await putRecord(fresh);
-  if (current && current.id === fresh.id) { current.place = fresh.place; $('dPlace').textContent = current.placeName || placeText(current); $('dAddr').textContent = fullAddress(current); }
+  if (current && current.id === fresh.id) { current.place = fresh.place; $('dPlace').textContent = headText(current); $('dAddr').textContent = fullAddress(current); }
   return true;
 }
+const headText = r => r.placeName || facName(r) || placeText(r);
+
+// 施設名を探して記録に入れる（座標が変わったら探し直す）
+const facKey = r => r.lat == null ? null : `${r.lat.toFixed(5)},${r.lon.toFixed(5)}`;
+const needsFacility = r => r.lat != null && !r.placeName && (!r.facility || r.facility.key !== facKey(r));
+async function fillFacility(r) {
+  if (!needsFacility(r)) return false;
+  const f = await lookupFacility(r.lat, r.lon); if (!f) return false;
+  const fresh = await getRecord(r.id); if (!fresh || facKey(fresh) !== facKey(r)) return false;
+  fresh.facility = { name: f.name, near: !!f.near, key: facKey(fresh), at: Date.now() };
+  await putRecord(fresh);
+  if (current && current.id === fresh.id) { current.facility = fresh.facility; $('dPlace').textContent = headText(current); }
+  return !!f.name;
+}
+const fillAll = async r => { const a = await fillPlace(r); const b = await fillFacility(r); return a || b; };
 let filling = false;
 async function fillMissingPlaces(recs) {
   if (filling || !navigator.onLine) return; filling = true;
   let changed = false;
-  try { for (const r of recs) if (needsPlace(r) && await fillPlace(r)) changed = true; } finally { filling = false; }
+  try { for (const r of recs) if ((needsPlace(r) || needsFacility(r)) && await fillAll(r)) changed = true; } finally { filling = false; }
   if (changed) renderList({ skipFill: true });
 }
 addEventListener('online', () => renderList());
@@ -183,7 +207,7 @@ async function importFiles(files, mode) {
       const rec = { id: newId(), createdAt: Date.now(), memo: '', importMode: mode, cameraModel: exif.model || null, ...loc, ...imgs };
       await putRecord(rec);
       ok++; lastId = rec.id;
-      fillPlace(rec).then(ch => ch && renderList({ skipFill: true }));
+      fillAll(rec).then(ch => ch && renderList({ skipFill: true }));
     }
     await renderList();
     const one = ok === 1 ? await getRecord(lastId) : null;
@@ -274,11 +298,11 @@ async function setFromSearch(c, q) {
   $('placeResults').hidden = true; $('placeResults').replaceChildren(); $('placeQ').value = '';
   fillDetail(current); placeOnMap(current); renderList({ skipFill: true });
   toast(`「${c.name}」を場所にしました`);
-  fillPlace(current).then(ch => ch && renderList({ skipFill: true }));
+  fillAll(current).then(ch => ch && renderList({ skipFill: true }));
 }
 
 function fillDetail(r) {
-  $('dPlace').textContent = r.placeName || placeText(r);
+  $('dPlace').textContent = headText(r);
   $('dAddr').textContent = fullAddress(r);
   $('dTitle').textContent = fmtDate(r.takenAt);
   $('dCoord').textContent = fmtCoord(r);

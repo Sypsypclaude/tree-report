@@ -1,9 +1,9 @@
 // オフラインでも開けるようにアプリ本体だけを保存する（写真は IndexedDB 側。ここには入らない）
-const VERSION = 'v8';
+const VERSION = 'v9';
 const CACHE = 'tree-report-' + VERSION;
 const FILES = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-512.png',
   'vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.css',
-  'src/app.js', 'src/exif.js', 'src/locate.js', 'src/geo.js', 'src/store.js', 'src/image.js', 'src/backup.js', 'src/place.js', 'src/search.js', 'src/muni.json'];
+  'src/app.js', 'src/exif.js', 'src/locate.js', 'src/geo.js', 'src/store.js', 'src/image.js', 'src/backup.js', 'src/place.js', 'src/search.js', 'src/facility.js', 'src/muni.json'];
 
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {
