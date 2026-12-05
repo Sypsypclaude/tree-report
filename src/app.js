@@ -87,12 +87,13 @@ const headText = r => r.placeName || facName(r) || placeText(r);
 
 // 施設名を探して記録に入れる（座標が変わったら探し直す）
 const facKey = r => r.lat == null ? null : `${r.lat.toFixed(5)},${r.lon.toFixed(5)}`;
-const needsFacility = r => r.lat != null && !r.placeName && (!r.facility || r.facility.key !== facKey(r));
+const FAC_V = 3; // 探し方を変えたら上げる（既存の記録も探し直す）
+const needsFacility = r => r.lat != null && !r.placeName && (!r.facility || r.facility.key !== facKey(r) || r.facility.v !== FAC_V);
 async function fillFacility(r) {
   if (!needsFacility(r)) return false;
   const f = await lookupFacility(r.lat, r.lon); if (!f) return false;
   const fresh = await getRecord(r.id); if (!fresh || facKey(fresh) !== facKey(r)) return false;
-  fresh.facility = { name: f.name, near: !!f.near, key: facKey(fresh), at: Date.now() };
+  fresh.facility = { name: f.name, near: !!f.near, key: facKey(fresh), v: FAC_V, at: Date.now() };
   await putRecord(fresh);
   if (current && current.id === fresh.id) { current.facility = fresh.facility; $('dPlace').textContent = headText(current); }
   return !!f.name;

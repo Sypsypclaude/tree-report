@@ -1,7 +1,8 @@
 // 撮影地点の施設名（公園・神社・学校・店など）を OpenStreetMap から探す
 // 1) その地点を囲む施設（例：浅草寺、代々木公園）→ いちばん小さいもの
 // 2) 囲む施設がなければ、40m 以内のいちばん近い施設 →「〇〇付近」
-// Overpass API（予備で Nominatim）へ送るのは座標だけ。写真は送らない。
+// 3) Overpass が止まっているときは地図タイルの施設データで代わりに探す（「付近」）
+// Overpass API へは座標だけ、予備の地図タイルはタイル番号だけを送る。写真は送らない。
 const ENDPOINTS = [
   'https://overpass-api.de/api/interpreter',
   'https://overpass.private.coffee/api/interpreter',
@@ -90,27 +91,65 @@ export async function lookupFacility(lat, lon) {
       } catch { /* 次のサーバーへ */ } finally { clearTimeout(t); }
     }
     downUntil = Date.now() + 5 * 60000;          // 全部だめなら5分は Overpass を使わない（待ち時間を減らす）
-    return await nominatimFacility(lat, lon);   // Overpass が全部だめなときの予備（見つからなければ null＝あとで再挑戦）
+    return await tileFacility(lat, lon);          // 予備：地図タイルの施設データ（見つからなければ { name: null }、通信失敗は null）
   })();
   cache.set(key, p);
   const v = await p; if (!v) cache.delete(key);
   return v;
 }
 
-// 予備：Nominatim の逆ジオコーディングで いちばん近い施設（精度が落ちるので「付近」扱い）
-let lastAt = 0;
-export function fromNominatim(d) {
-  if (!d || !d.name) return null;
-  const t = { name: d.name, [d.category]: d.type };
-  if (d.category === 'emergency' && d.type === 'assembly_point') return { name: d.name, near: true }; // 公園名がつくことが多い
-  return facilityRank(t) === 2 ? { name: d.name, near: true } : null;
+// ---------- 予備：地図タイル（OpenStreetMap Japan のベクトルタイル）の施設の点から探す ----------
+// 施設は「点」でしか入っていないので、大きな施設（公園・寺社・学校など）は少し遠くまで見て「付近」で出す
+const TILE_Z = 14;
+export const POI_RADIUS = { park: 150, place_of_worship: 160, attraction: 120, zoo: 150, castle: 120, stadium: 120, museum: 60,
+  campsite: 120, golf: 150, college: 100, school: 80, hospital: 60, cemetery: 120, garden: 120, theme_park: 150, library: 60, town_hall: 60 };
+const SMALL_RADIUS = NEAR_M;
+const SKIP_POI = new Set(['information', 'art_gallery', 'gate', 'bus', 'railway', 'parking', 'toilets', 'telephone', 'waste_basket', 'bollard',
+  'drinking_water', 'shelter', 'post', 'bicycle_rental', 'monument', 'entrance', 'atm', 'vending_machine', 'bench', 'fountain', 'aerialway',
+  'ferry_terminal', 'harbor', 'lighthouse', 'bicycle', 'fuel', 'charging_station', 'motorcycle_parking', 'bicycle_parking', 'dog_park', 'playground']);
+
+// 寺社の中の建物など、それだけでは場所が分からない名前
+const GENERIC = new Set(['本殿', '拝殿', '神楽殿', '社務所', '本堂', '山門', '鐘楼', '手水舎', '社殿', '神殿', '御朱印所', '授与所', '境内']);
+// pois: [{ name, cls, d }] → 1つ選ぶ（大きな施設を優先、同じなら近い方）
+export function pickPoi(pois) {
+  let best = null, bestScore = Infinity;
+  for (const p of pois) {
+    if (!p.name || SKIP_POI.has(p.cls) || GENERIC.has(p.name)) continue;
+    const big = POI_RADIUS[p.cls];
+    const lim = big || SMALL_RADIUS;
+    if (p.d > lim) continue;
+    const score = p.d / lim - (big ? 0.5 : 0);   // 大きな施設は少し有利に
+    if (score < bestScore) { best = p; bestScore = score; }
+  }
+  return best ? { name: best.name, near: true } : null;
 }
-async function nominatimFacility(lat, lon) {
-  const gap = Date.now() - lastAt; if (gap < 1100) await new Promise(r => setTimeout(r, 1100 - gap));
-  lastAt = Date.now();
+
+const tiles = new Map();
+async function tilePois(z, x, y) {
+  const k = `${z}/${x}/${y}`;
+  if (!tiles.has(k)) tiles.set(k, (async () => {
+    const { readTile } = await import('./mvt.js');
+    const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 20000);
+    try {
+      const r = await fetch(`https://tile.openstreetmap.jp/data/planet/${k}.pbf`, { signal: ctl.signal });
+      if (!r.ok) throw new Error('tile ' + r.status);
+      const L = readTile(new Uint8Array(await r.arrayBuffer()), ['poi']).poi;
+      if (!L) return { extent: 4096, list: [] };
+      return { extent: L.extent, list: L.features.filter(f => f.props.name && f.rings[0]?.[0])
+        .map(f => ({ name: f.props['name:ja'] || f.props.name, cls: f.props.class, x: f.rings[0][0][0], y: f.rings[0][0][1] })) };
+    } finally { clearTimeout(t); }
+  })().catch(e => { tiles.delete(k); throw e; }));
+  return tiles.get(k);
+}
+
+async function tileFacility(lat, lon) {
   try {
-    const u = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&zoom=18&accept-language=ja`;
-    const r = await fetch(u); if (!r.ok) return null;
-    return fromNominatim(await r.json());
+    const N = 2 ** TILE_Z, la = lat * Math.PI / 180;
+    const fx = (lon + 180) / 360 * N, fy = (1 - Math.log(Math.tan(la) + 1 / Math.cos(la)) / Math.PI) / 2 * N;
+    const x = Math.floor(fx), y = Math.floor(fy);
+    const { extent, list } = await tilePois(TILE_Z, x, y);
+    const mPer = 40075016.686 * Math.cos(la) / N / extent;
+    const px = (fx - x) * extent, py = (fy - y) * extent;
+    return pickPoi(list.map(p => ({ ...p, d: Math.hypot(p.x - px, p.y - py) * mPer }))) || { name: null };
   } catch { return null; }
 }

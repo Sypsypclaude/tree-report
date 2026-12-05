@@ -30,10 +30,18 @@ test('施設がなければ null', () => {
   assert.equal(facilityRank({ name: '代々木公園', leisure: 'park' }), 2);
 });
 
-test('予備の Nominatim：施設なら「付近」、案内板・ホームは使わない', async () => {
-  const { fromNominatim } = await import('../src/facility.js');
-  assert.deepEqual(fromNominatim({ name: '新宿御苑', category: 'emergency', type: 'assembly_point' }), { name: '新宿御苑', near: true });
-  assert.deepEqual(fromNominatim({ name: '明治神宮', category: 'amenity', type: 'place_of_worship' }), { name: '明治神宮', near: true });
-  assert.equal(fromNominatim({ name: '西境内案内図', category: 'information', type: 'map' }), null);
-  assert.equal(fromNominatim({ name: '渋谷', category: 'railway', type: 'platform' }), null);
+test('予備の地図タイル：大きな施設は少し遠くても選ぶ、案内板などは使わない', async () => {
+  const { pickPoi } = await import('../src/facility.js');
+  assert.deepEqual(pickPoi([
+    { name: 'お化け灯籠', cls: 'monument', d: 45 },
+    { name: '東照宮第一売店', cls: 'restaurant', d: 86 },
+    { name: '上野公園', cls: 'park', d: 92 },
+  ]), { name: '上野公園', near: true });
+  assert.deepEqual(pickPoi([{ name: '西境内案内図', cls: 'information', d: 5 }, { name: 'モスバーガー', cls: 'fast_food', d: 30 }]), { name: 'モスバーガー', near: true });
+  assert.equal(pickPoi([{ name: '青南幼稚園', cls: 'school', d: 106 }, { name: '店', cls: 'shop', d: 120 }]), null);
+});
+
+test('「本殿」のような名前は使わず、神社そのものの名前を選ぶ', async () => {
+  const { pickPoi } = await import('../src/facility.js');
+  assert.deepEqual(pickPoi([{ name: '本殿', cls: 'place_of_worship', d: 28 }, { name: '明治神宮', cls: 'place_of_worship', d: 154 }]), { name: '明治神宮', near: true });
 });
