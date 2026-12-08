@@ -45,3 +45,22 @@ test('「本殿」のような名前は使わず、神社そのものの名前�
   const { pickPoi } = await import('../src/facility.js');
   assert.deepEqual(pickPoi([{ name: '本殿', cls: 'place_of_worship', d: 28 }, { name: '明治神宮', cls: 'place_of_worship', d: 154 }]), { name: '明治神宮', near: true });
 });
+
+import { photonToElements } from '../src/facility.js';
+test('Photon：撮影地点を囲むタワーを、中の展望台より優先する', () => {
+  const lat = 35.65858, lon = 139.74543;
+  const feats = [
+    { properties: { name: '大展望台', osm_key: 'building', osm_value: 'yes', extent: [139.7452, 35.6588, 139.7457, 35.6584] }, geometry: { coordinates: [139.74545, 35.6586] } },
+    { properties: { name: 'Love', osm_key: 'tourism', osm_value: 'photopoint' }, geometry: { coordinates: [139.74544, 35.65859] } },
+    { properties: { name: '東京タワー', osm_key: 'man_made', osm_value: 'tower', extent: [139.7448, 35.6590, 139.7460, 35.6582] }, geometry: { coordinates: [139.74543, 35.65858] } },
+  ];
+  assert.deepEqual(pickFacility(photonToElements(feats, lat, lon), lat, lon), { name: '東京タワー', near: false });
+});
+test('Photon：駅は「駅」を付け、囲まない面は「付近」扱い', () => {
+  const lat = 35.6812, lon = 139.7671;
+  const feats = [
+    { properties: { name: '駅弁屋 祭', osm_key: 'shop', osm_value: 'convenience' }, geometry: { coordinates: [139.76712, 35.68121] } },
+    { properties: { name: '東京', osm_key: 'railway', osm_value: 'station' }, geometry: { coordinates: [139.7671, 35.6812] } },
+  ];
+  assert.equal(pickFacility(photonToElements(feats, lat, lon), lat, lon).name, '東京駅');
+});

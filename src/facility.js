@@ -1,8 +1,8 @@
 // 撮影地点の施設名（公園・神社・学校・店など）を OpenStreetMap から探す
 // 1) その地点を囲む施設（例：浅草寺、代々木公園）→ いちばん小さいもの
 // 2) 囲む施設がなければ、40m 以内のいちばん近い施設 →「〇〇付近」
-// 3) Overpass が止まっているときは地図タイルの施設データで代わりに探す（「付近」）
-// Overpass API へは座標だけ、予備の地図タイルはタイル番号だけを送る。写真は送らない。
+// 探す先：① Photon（komoot・速くて安定）→ ② Overpass → ③ 地図タイルの施設データ（「付近」）
+// どこへも座標（タイルはタイル番号）だけを送る。写真は送らない。
 const ENDPOINTS = [
   'https://overpass-api.de/api/interpreter',
   'https://overpass.private.coffee/api/interpreter',
@@ -29,13 +29,16 @@ export function facilityRank(t = {}) {
   if (t.tourism && !JUNK_TOURISM.has(t.tourism)) return 2;
   if (t.historic && !JUNK_HISTORIC.has(t.historic)) return 2;
   if (t.railway === 'station' || t.public_transport === 'station' || t.aeroway === 'aerodrome') return 2;
+  if (t.man_made && TOWER.has(t.man_made)) return 2;                          // 東京タワーなど
   if (t.landuse === 'cemetery' || t.landuse === 'religious') return 2;
   if (t.landuse && !JUNK_LANDUSE.has(t.landuse)) return 1;
   if (t.building) return 1;
   return 0;
 }
 
-const nameOf = t => t['name:ja'] || t.name;
+const TOWER = new Set(['tower', 'lighthouse', 'observatory', 'bridge', 'pier', 'windmill', 'water_tower']);
+// 駅は「東京」ではなく「東京駅」と出す
+const nameOf = t => { const n = t['name:ja'] || t.name; return (t.railway === 'station' || t.public_transport === 'station') && !/駅$/.test(n) ? n + '駅' : n; };
 const bboxSize = b => (b.maxlat - b.minlat) * (b.maxlon - b.minlon);
 function dist(lat, lon, la, lo) {
   const k = Math.cos(lat * Math.PI / 180);
@@ -71,6 +74,58 @@ is_in(${lat},${lon})->.a;
 nwr(around:${NEAR_M},${lat},${lon})[name][~"^(amenity|leisure|tourism|shop|historic|office|healthcare|building|railway|public_transport|landuse)$"~"."];
 out tags center;`;
 
+// ---------- ① Photon の逆検索 ----------
+const PHOTON_TAGS = ['amenity', 'leisure', 'tourism', 'shop', 'historic', 'office', 'healthcare', 'building', 'man_made', 'railway:station', 'aeroway', 'landuse'];
+// Photon の結果を Overpass と同じ形にする。面（extent）は撮影地点を囲むときだけ「囲む施設」として扱う
+export function photonToElements(features, lat, lon) {
+  return (features || []).map(f => {
+    const pr = f.properties || {}, g = f.geometry?.coordinates;
+    const tags = { name: pr.name, [pr.osm_key]: pr.osm_value };
+    const e = { tags, center: g ? { lat: g[1], lon: g[0] } : null };
+    const x = pr.extent; // [西, 北, 東, 南]
+    if (x && x.length === 4 && lon >= x[0] && lon <= x[2] && lat <= x[1] && lat >= x[3]) e.bounds = { minlon: x[0], maxlat: x[1], maxlon: x[2], minlat: x[3] };
+    return e;
+  });
+}
+// 大きな施設（境内・公園・駅など）は中心が遠いので、広い範囲を種類をしぼって別に探す
+const PHOTON_BIG = ['leisure:park', 'leisure:garden', 'leisure:stadium', 'amenity:place_of_worship', 'amenity:school', 'amenity:university',
+  'amenity:college', 'amenity:hospital', 'tourism:attraction', 'tourism:zoo', 'tourism:theme_park', 'tourism:museum', 'railway:station',
+  'landuse:cemetery', 'shop:mall', 'shop:department_store'];
+export const STATION_M = 120;
+const isStation = t => t.railway === 'station' || t.public_transport === 'station';
+
+// 選び方（厳密な順）：①撮影地点を囲む施設（いちばん小さいもの）②120m以内の駅 ③40m以内の店・施設 ④囲む建物の名前
+export function pickPhoton(small, big, lat, lon) {
+  const all = [...small, ...big];
+  const ok = e => facilityRank(e.tags) === 2 && !GENERIC.has(e.tags.name);
+  const inside = all.filter(e => e.bounds && ok(e)).sort((a, b) => bboxSize(a.bounds) - bboxSize(b.bounds));
+  if (inside[0]) return { name: nameOf(inside[0].tags), near: false };
+  const d = e => e.center ? dist(lat, lon, e.center.lat, e.center.lon) : Infinity;
+  const st = big.filter(e => isStation(e.tags) && d(e) <= STATION_M).sort((a, b) => d(a) - d(b));
+  if (st[0]) return { name: nameOf(st[0].tags), near: true };
+  const near = small.filter(e => !e.bounds && ok(e) && d(e) <= NEAR_M).sort((a, b) => d(a) - d(b));
+  if (near[0]) return { name: nameOf(near[0].tags), near: true };
+  const bld = all.filter(e => e.bounds && facilityRank(e.tags) === 1).sort((a, b) => bboxSize(a.bounds) - bboxSize(b.bounds));
+  if (bld[0]) return { name: nameOf(bld[0].tags), near: false };
+  return null;
+}
+
+async function photonQuery(lat, lon, radiusKm, tags, limit) {
+  const u = `https://photon.komoot.io/reverse?lat=${lat}&lon=${lon}&limit=${limit}&radius=${radiusKm}&lang=default` + tags.map(t => '&osm_tag=' + t).join('');
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 8000);
+  try {
+    const r = await fetch(u, { signal: ctl.signal }); if (!r.ok) throw new Error('photon ' + r.status);
+    const j = await r.json(); if (!Array.isArray(j?.features)) throw new Error('photon');
+    return photonToElements(j.features, lat, lon);
+  } finally { clearTimeout(t); }
+}
+async function photonFacility(lat, lon) {
+  try {
+    const [small, big] = await Promise.all([photonQuery(lat, lon, 0.08, PHOTON_TAGS, 20), photonQuery(lat, lon, 0.6, PHOTON_BIG, 25)]);
+    return pickPhoton(small, big, lat, lon);   // 見つからなければ null（次の探し方へ）
+  } catch { return null; }
+}
+
 // 戻り値：{ name, near } ／ 施設なしは { name: null } ／ 調べられなかったら null（あとでやり直す）
 let downUntil = 0;
 const cache = new Map();
@@ -79,6 +134,8 @@ export async function lookupFacility(lat, lon) {
   const key = `${lat.toFixed(5)},${lon.toFixed(5)}`;
   if (cache.has(key)) return cache.get(key);
   const p = (async () => {
+    const ph = await photonFacility(lat, lon);
+    if (ph) return ph;
     const body = 'data=' + encodeURIComponent(buildQuery(lat, lon));
     for (const url of Date.now() < downUntil ? [] : ENDPOINTS) {
       const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 8000);

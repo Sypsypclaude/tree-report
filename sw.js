@@ -1,5 +1,5 @@
 // オフラインでも開けるようにアプリ本体だけを保存する（写真は IndexedDB 側。ここには入らない）
-const VERSION = 'v10';
+const VERSION = 'v11';
 const CACHE = 'tree-report-' + VERSION;
 const FILES = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-512.png',
   'vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.css',

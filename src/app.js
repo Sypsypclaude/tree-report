@@ -87,8 +87,9 @@ const headText = r => r.placeName || facName(r) || placeText(r);
 
 // 施設名を探して記録に入れる（座標が変わったら探し直す）
 const facKey = r => r.lat == null ? null : `${r.lat.toFixed(5)},${r.lon.toFixed(5)}`;
-const FAC_V = 3; // 探し方を変えたら上げる（既存の記録も探し直す）
-const needsFacility = r => r.lat != null && !r.placeName && (!r.facility || r.facility.key !== facKey(r) || r.facility.v !== FAC_V);
+const FAC_V = 4; // 探し方を変えたら上げる（既存の記録も探し直す）
+const needsFacility = r => r.lat != null && !r.placeName && (!r.facility || r.facility.key !== facKey(r) || r.facility.v !== FAC_V
+  || (!r.facility.name && Date.now() - (r.facility.at || 0) > 864e5)); // 見つからなかった記録は1日ごとに探し直す
 async function fillFacility(r) {
   if (!needsFacility(r)) return false;
   const f = await lookupFacility(r.lat, r.lon); if (!f) return false;
